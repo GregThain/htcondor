@@ -18,11 +18,13 @@
 ##
 ##**************************************************************
 
-if(is_windows()){
-	system("dir");
-} else {
-	system("ls -al");
+# List the sandbox with perl builtins rather than running dir or ls, so the
+# output does not depend on which external program PATH happens to find.
+opendir(my $dh, ".") or die "Cannot open sandbox directory: $!\n";
+foreach my $entry (sort readdir($dh)) {
+	print "$entry\n";
 }
+closedir($dh);
 
 my $request = $ARGV[0];
 if($request eq "0")
@@ -34,12 +36,3 @@ else
 	sleep $request;
 }
 exit(0);
-
-
-sub is_windows {
-    if (($^O =~ /MSWin32/) || ($^O =~ /cygwin/)) {
-        return 1;
-    }
-    return 0;
-}
-
