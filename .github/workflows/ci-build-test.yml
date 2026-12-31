@@ -338,9 +338,14 @@ jobs:
         # Tests run under sudo (HTCONDOR_TEST_USE_SUDO=1) leave root-owned
         # files (e.g. condor lock/run state) under __build/src/condor_tests;
         # actions/upload-artifact runs as the unprivileged runner user and
-        # fails to zip those up otherwise.
+        # fails to zip those up otherwise.  Ownership alone is not enough:
+        # some tests chmod files to 0000 on purpose (e.g.
+        # test_dagman_check_q_and_exit does this to its nodes.log), so also
+        # give the owner read access (and search on directories).
         if: always()
-        run: sudo chown -R "$(id -un):$(id -gn)" __build
+        run: |
+          sudo chown -R "$(id -un):$(id -gn)" __build
+          sudo chmod -R u+rwX __build
 
       - name: Upload All on Failure
         if: failure()
