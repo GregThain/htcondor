@@ -29,11 +29,14 @@ def the_condor( test_dir ):
             # Turn off FAMILY session, so we can test (for) MATCH.
             "SEC_USE_FAMILY_SESSION":   "FALSE",
 
-            # Fix up the other auth levels.
-            "ALLOW_ADVERTISE_SCHEDD":   user_at_host,
-            "ALLOW_ADVERTISE_STARTD":   user_at_host,
-            "ALLOW_DAEMON":             user_at_host,
-            "ALLOW_NEGOTIATOR":         user_at_host,
+            # Fix up the other auth levels.  Add to, rather than replace,
+            # the pool's DAEMON and NEGOTIATOR lists: when the daemons do
+            # not run as the user running the test, Ornithology puts the
+            # daemons' own users there.
+            "ALLOW_DAEMON":             f"{user_at_host} $(ALLOW_DAEMON)",
+            "ALLOW_NEGOTIATOR":         f"{user_at_host} $(ALLOW_NEGOTIATOR)",
+            "ALLOW_ADVERTISE_SCHEDD":   "$(ALLOW_DAEMON)",
+            "ALLOW_ADVERTISE_STARTD":   "$(ALLOW_DAEMON)",
 
             # Log the security method used to authenticated command_data_slot.
             "STARTD_DEBUG":             "D_CATEGORY D_PID D_SUB_SECOND D_TEST",
