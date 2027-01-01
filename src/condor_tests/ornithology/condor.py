@@ -835,7 +835,7 @@ class Condor:
                 # already exited, or "?" if unknown -- neither is a real pid.
                 continue
             try:
-                os.kill(int(fields[2]), signal.SIGKILL)
+                self.kill(int(fields[2]), signal.SIGKILL)
             except ProcessLookupError:
                 # Already gone between the listing and the kill.
                 pass

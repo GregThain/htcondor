@@ -172,7 +172,7 @@ def the_shadow_jobs(the_shadow_condor):
                 pid = int(matches[1])
 
                 # kill -9 the transfer shadow
-                os.kill( pid, 9 )
+                the_shadow_condor.kill( pid, 9 )
 
                 return job_handle
 
