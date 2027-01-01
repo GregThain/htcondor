@@ -103,7 +103,7 @@ class User:
 		# logs as the OS account of the same name, which must then be
 		# able to create files in the test directory.
 		if condor.use_sudo:
-			os.chmod(test_dir, 0o1777)
+			test_dir.chmod(0o1777)
 		self.token_dir = test_dir / f"tokens_{name}"
 		self.token_dir.mkdir(parents=True, exist_ok=True)
 		# Signing a token reads the pool signing key, which only the
