@@ -205,6 +205,12 @@ class Condor:
             config = {}
         self.config = {k: v if v is not None else "" for k, v in config.items()}
         self.master_env = dict(master_env or {})
+        # sudo does not pass this process's environment on, so daemons (and
+        # anything they start: file transfer plugins, credmons, job hooks)
+        # would lose the PYTHONPATH that points at the Python bindings
+        # under test.
+        if self.use_sudo and "PYTHONPATH" in os.environ:
+            self.master_env.setdefault("PYTHONPATH", os.environ["PYTHONPATH"])
         self.raw_config = raw_config or ""
 
         self.clean_local_dir_before = clean_local_dir_before
