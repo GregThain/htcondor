@@ -235,16 +235,13 @@ inline const char * EffectiveUserName(const Sock * sock) {
 
 static bool isOCUSuperUser(ReliSock* sock) {
 	auto * rsock_user = EffectiveUserRec(sock);
-	if ( ! rsock_user) {
-		return false;
-	}
-	if (isQueueSuperUser(rsock_user)) {
+	if (rsock_user && isQueueSuperUser(rsock_user)) {
 		return true;
 	}
-	if (ContainsUserName(ocu_super_users, rsock_user->Name())) {
-		return true;
-	}
-	return false;
+	// A user named in OCU_SUPER_USERS need not have a user record: an
+	// administrator of OCUs may never have submitted a job.
+	const char * user_name = rsock_user ? rsock_user->Name() : (sock ? sock->getFullyQualifiedUser() : nullptr);
+	return ContainsUserName(ocu_super_users, user_name);
 }
 
 // priority records
