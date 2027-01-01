@@ -280,7 +280,20 @@ class Condor:
             attempts = 20
             for attempt in range(attempts):
                 try:
-                    shutil.rmtree(self.local_dir)
+                    if self.use_sudo:
+                        # Much of the tree belongs to root or the condor
+                        # user, so this process cannot remove it.
+                        rm = cmd.run_command(
+                            ["sudo", "rm", "-rf", "--", self.local_dir.as_posix()],
+                            echo=False,
+                            suppress=True,
+                        )
+                        if rm.returncode != 0:
+                            raise OSError(
+                                "Failed to remove {}: {}".format(self.local_dir, rm.stderr)
+                            )
+                    else:
+                        shutil.rmtree(self.local_dir)
                     break
                 except OSError:
                     if attempt == attempts - 1:
