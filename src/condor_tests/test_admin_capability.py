@@ -44,8 +44,11 @@ def token(condor):
     # in that user's token directory: condor_token_create's own -token
     # option would put it in the directory of the user that signed it.
     cp = condor.run_command(["condor_config_val", "SEC_TOKEN_DIRECTORY"])
-    assert cp.returncode == 0
-    token_dir = Path(cp.stdout.strip())
+    if cp.returncode == 0 and cp.stdout.strip():
+        token_dir = Path(cp.stdout.strip())
+    else:
+        # Not set: the tools use this default.
+        token_dir = Path.home() / ".condor" / "tokens.d"
     token_dir.mkdir(parents=True, exist_ok=True)
     token_file = token_dir / "joe"
     token_file.write_text(rv.stdout.strip() + "\n")
