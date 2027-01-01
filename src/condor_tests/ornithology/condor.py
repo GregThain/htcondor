@@ -819,6 +819,26 @@ class Condor:
         with self.use_config():
             return cmd.run_command(*args, **kwargs)
 
+    def kill(self, pid: int, sig: int = signal.SIGKILL):
+        """
+        Send a signal to a process belonging to this pool (a daemon, a
+        shadow, a starter).  When the pool was started with sudo those
+        processes are not this process's to signal, so use sudo for it.
+        """
+        if not self.use_sudo:
+            os.kill(pid, sig)
+            return
+
+        result = cmd.run_command(
+            ["sudo", "kill", "-s", str(int(sig)), "--", str(pid)], echo=False
+        )
+        if result.returncode != 0:
+            raise ProcessLookupError(
+                "Failed to send signal {} to pid {}: {}".format(
+                    int(sig), pid, result.stderr
+                )
+            )
+
     @property
     def master_log(self) -> daemons.DaemonLog:
         """A :class:`DaemonLog` for the pool's master."""

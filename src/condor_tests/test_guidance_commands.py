@@ -358,7 +358,7 @@ def kill_starter_shadow_log(kill_starter_condor, kill_starter_job):
     assert pid_matches, "Could not find startd PID in startd log"
     startd_pid = int(pid_matches[-1])
     logger.info(f"Stopping startd (pid {startd_pid})")
-    os.kill(startd_pid, signal.SIGSTOP)
+    kill_starter_condor.kill(startd_pid, signal.SIGSTOP)
 
     try:
         # Three DEACTIVATE_CLAIM attempts time out (5s each, 5s apart),
@@ -375,7 +375,7 @@ def kill_starter_shadow_log(kill_starter_condor, kill_starter_job):
             assert time.time() < deadline, "shadow never replied or crashed"
             time.sleep(1)
     finally:
-        os.kill(startd_pid, signal.SIGCONT)
+        kill_starter_condor.kill(startd_pid, signal.SIGCONT)
 
     return text
 
