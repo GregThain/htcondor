@@ -19,6 +19,7 @@ import logging
 import subprocess
 from pathlib import Path
 import shutil
+import tempfile
 import time
 import functools
 import shlex
@@ -211,6 +212,9 @@ class Condor:
         # under test.
         if self.use_sudo and "PYTHONPATH" in os.environ:
             self.master_env.setdefault("PYTHONPATH", os.environ["PYTHONPATH"])
+        # A short DAEMON_SOCKET_DIR made for this pool in sudo mode; see
+        # _setup_local_dirs().
+        self.daemon_socket_dir = None
         self.raw_config = raw_config or ""
 
         self.clean_local_dir_before = clean_local_dir_before
@@ -323,6 +327,32 @@ class Condor:
                     except PermissionError:
                         pass
 
+        if self.use_sudo:
+            # A DaemonCore daemon that the master starts without a shared
+            # port endpoint (one not in DC_DAEMON_LIST, e.g. a test daemon)
+            # makes its own under DAEMON_SOCKET_DIR, which defaults to
+            # $(LOCK)/daemon_sock.  Test directories are usually too long
+            # for a unix socket path; a daemon not running as root then
+            # quietly does without shared port, but one running as root
+            # EXCEPTs.  So give the pool a short socket directory.
+            self.daemon_socket_dir = Path(tempfile.mkdtemp(prefix="orn_sock_", dir="/tmp"))
+            self.daemon_socket_dir.chmod(0o755)
+            cmd.run_command(
+                ["sudo", "chown", f"{self.condor_user}:{self.condor_user}", self.daemon_socket_dir.as_posix()],
+                echo=False,
+                suppress=True,
+            )
+
+    def _remove_daemon_socket_dir(self):
+        if self.daemon_socket_dir is None:
+            return
+        cmd.run_command(
+            ["sudo", "rm", "-rf", "--", self.daemon_socket_dir.as_posix()],
+            echo=False,
+            suppress=True,
+        )
+        self.daemon_socket_dir = None
+
     def _write_config(self):
         # TODO: how to ensure that this always hits the right config?
         # TODO: switch to -summary instead of -write:up
@@ -381,6 +411,8 @@ class Condor:
             trusted = f"{username}@* {self.condor_user}@* root@*"
             for level in ("ADMINISTRATOR", "DAEMON", "NEGOTIATOR"):
                 base_config[f"ALLOW_{level}"] = f"$(ALLOW_{level}) {trusted}"
+            if self.daemon_socket_dir is not None:
+                base_config["DAEMON_SOCKET_DIR"] = self.daemon_socket_dir.as_posix()
 
         # 
         global unique_identifier
@@ -541,6 +573,7 @@ class Condor:
 
         self._condor_off()
         self._wait_for_master_to_terminate()
+        self._remove_daemon_socket_dir()
         # TODO: look for core dumps
         # self._remove_local_dir()
 
