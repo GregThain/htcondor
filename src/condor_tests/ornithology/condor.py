@@ -370,6 +370,17 @@ class Condor:
             username = getpass.getuser()
             fqdn     = socket.getfqdn()
             base_config["ALLOW_WRITE"] = f"{username}@{fqdn}"
+            # Without sudo, the daemons and the test run as the same user,
+            # which the base config trusts at every level.  With sudo the
+            # daemons run as root or the condor user and the test does
+            # not, so restore that trust explicitly: for the test's user
+            # (tests issue administrator and negotiator commands and
+            # advertise ads), and for the daemons' users (daemons of one
+            # test pool talk to daemons of another, and can authenticate
+            # to them only as an OS user).
+            trusted = f"{username}@* {self.condor_user}@* root@*"
+            for level in ("ADMINISTRATOR", "DAEMON", "NEGOTIATOR"):
+                base_config[f"ALLOW_{level}"] = f"$(ALLOW_{level}) {trusted}"
 
         # 
         global unique_identifier
