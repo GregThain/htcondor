@@ -320,8 +320,9 @@ jobs:
           # OS accounts that tests name: a schedd or starter running as
           # root requires a job's owner or slot user to be a real account.
           # alice, bob, carol: submitters in the OCU and job-removal tests;
+          # superuser, daguser: more users of the job-removal test;
           # glump, sorcy, kittie, jrandom: slot users in the test_cif tests.
-          for u in alice bob carol glump sorcy kittie jrandom; do sudo useradd -m "$u"; done
+          for u in alice bob carol superuser daguser glump sorcy kittie jrandom; do sudo useradd -m "$u"; done
           sudo apt-get update
           sudo apt-get install uuid-dev libcurl4-openssl-dev lvm2 e2fsprogs cryptsetup openssh-server openssh-client
           sudo pip3 install -r src/condor_tests/requirements.txt
