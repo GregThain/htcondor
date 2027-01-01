@@ -839,6 +839,23 @@ class Condor:
                 )
             )
 
+    def run_privileged_command(self, args, **kwargs) -> subprocess.CompletedProcess:
+        """
+        Like :meth:`run_command`, but for a command that must run as the
+        user the daemons run as: one that reads a file only they may
+        read, such as a pool signing key.  When the pool was started with
+        sudo, the command is run with sudo; otherwise the daemons run as
+        this process's user and this is just :meth:`run_command`.
+        """
+        if not self.use_sudo:
+            return self.run_command(args, **kwargs)
+
+        # sudo resets PATH and drops the environment, so resolve the
+        # program here and pass CONDOR_CONFIG explicitly.
+        program = shutil.which(args[0]) or args[0]
+        sudo_args = ["sudo", f"CONDOR_CONFIG={self.config_file.as_posix()}", program]
+        return cmd.run_command(sudo_args + [str(a) for a in args[1:]], **kwargs)
+
     @property
     def master_log(self) -> daemons.DaemonLog:
         """A :class:`DaemonLog` for the pool's master."""
