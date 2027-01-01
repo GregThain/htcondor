@@ -38,6 +38,10 @@ def condor(test_dir):
 			"NEGOTIATOR_CYCLE_DELAY": "2",
 			"NEGOTIATOR_INTERVAL": "2",
 			"NEGOTIATOR_CONSIDER_PREEMPTION": "False",
+			# The test user is a queue super user only when the schedd
+			# runs as that user; name it explicitly so OCU creation also
+			# works when the daemons run as root.
+			"OCU_SUPER_USERS": getpass.getuser(),
 		},
 	) as condor:
 		yield condor

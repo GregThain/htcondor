@@ -41,6 +41,25 @@ logger.setLevel(logging.DEBUG)
 _FAKE_ADDR = "<127.0.0.1:9999?addrs=127.0.0.1-9999&noUDP>"
 
 
+def _ad_log_path(test_dir, name):
+    """Where the collector keeps a persistent ad log.  It is put in the pool's
+    spool directory, which the collector can write to even when it does not
+    run as the user running the test."""
+    return test_dir / "condor" / "spool" / name
+
+
+def _read_ad_log(condor, log_path):
+    """Return the contents of a persistent ad log.  The collector creates it
+    readable only by its own user, which is not the test's user when the
+    pool runs under sudo."""
+    try:
+        return log_path.read_text(errors="replace")
+    except PermissionError:
+        cp = condor.run_privileged_command(["cat", log_path.as_posix()])
+        assert cp.returncode == 0, f"could not read {log_path}: {cp.stderr}"
+        return cp.stdout
+
+
 def _machine_ad(name, **extra):
     """Return a minimal Machine ClassAd suitable for advertising to a collector."""
     attrs = {
@@ -69,7 +88,7 @@ def condor_offline(test_dir):
             "DAEMON_LIST": "COLLECTOR MASTER",
             "USE_SHARED_PORT": False,
             # Enable persistent offline ad storage.
-            "COLLECTOR_PERSISTENT_AD_LOG": str(test_dir / "offline.ads"),
+            "COLLECTOR_PERSISTENT_AD_LOG": str(_ad_log_path(test_dir, "offline.ads")),
         },
     ) as condor:
         yield condor
@@ -125,15 +144,15 @@ class TestOfflineAdBasic:
     def test_persistent_log_file_created(self, advertised_offline_ad, test_dir):
         """The offline plugin must write a non-empty persistent log file."""
         assert advertised_offline_ad is not None
-        log_path = test_dir / "offline.ads"
+        log_path = _ad_log_path(test_dir, "offline.ads")
         assert log_path.exists(), "Persistent offline ad log was not created"
         assert log_path.stat().st_size > 0, "Persistent offline ad log is empty"
 
-    def test_machine_name_in_persistent_log(self, advertised_offline_ad, offline_machine_name, test_dir):
+    def test_machine_name_in_persistent_log(self, condor_offline, advertised_offline_ad, offline_machine_name, test_dir):
         """The machine name must be written into the persistent log."""
         assert advertised_offline_ad is not None
-        log_path = test_dir / "offline.ads"
-        content = log_path.read_text(errors="replace")
+        log_path = _ad_log_path(test_dir, "offline.ads")
+        content = _read_ad_log(condor_offline, log_path)
         assert offline_machine_name in content, (
             f'"{offline_machine_name}" not found in persistent log {log_path}'
         )
@@ -236,7 +255,7 @@ class TestOfflineAdInvalidation:
         )
 
     def test_destroy_recorded_in_persistent_log(
-        self, offline_ad_invalidated, offline_machine_name, test_dir
+        self, condor_offline, offline_ad_invalidated, offline_machine_name, test_dir
     ):
         """Invalidation must write a DestroyClassAd entry to the persistent log.
 
@@ -251,9 +270,9 @@ class TestOfflineAdInvalidation:
             102 <offline-test-machine.example.com>
         """
         assert offline_ad_invalidated
-        log_path = test_dir / "offline.ads"
+        log_path = _ad_log_path(test_dir, "offline.ads")
         assert log_path.exists(), "Persistent offline ad log was not created"
-        content = log_path.read_text(errors="replace")
+        content = _read_ad_log(condor_offline, log_path)
         # Op 102 = CondorLogOp_DestroyClassAd; key has whitespace removed.
         expected = f"102 <{offline_machine_name}>"
         assert expected in content, (
@@ -279,7 +298,7 @@ def condor_absent(test_dir):
         config={
             "DAEMON_LIST": "COLLECTOR MASTER",
             "USE_SHARED_PORT": False,
-            "COLLECTOR_PERSISTENT_AD_LOG": str(test_dir / "absent.ads"),
+            "COLLECTOR_PERSISTENT_AD_LOG": str(_ad_log_path(test_dir, "absent.ads")),
             # Short ad lifetime so the synthetic ad expires quickly.
             "CLASSAD_LIFETIME": "15",
             # Mark every expiring machine ad as absent instead of deleting it.
@@ -400,12 +419,12 @@ class TestAbsentAds:
             f"Expected 1 absent ad for {absent_machine_name}, got {len(ads)}"
         )
 
-    def test_absent_ad_in_persistent_log(self, absent_ad, absent_machine_name, test_dir):
+    def test_absent_ad_in_persistent_log(self, condor_absent, absent_ad, absent_machine_name, test_dir):
         """Absent ads are written to the persistent log so they survive restarts."""
         assert absent_ad is not None, "Prerequisite: absent ad must exist"
-        log_path = test_dir / "absent.ads"
+        log_path = _ad_log_path(test_dir, "absent.ads")
         assert log_path.exists(), "Persistent absent ad log was not created"
-        content = log_path.read_text(errors="replace")
+        content = _read_ad_log(condor_absent, log_path)
         assert absent_machine_name in content, (
             f'"{absent_machine_name}" not found in persistent log {log_path}'
         )

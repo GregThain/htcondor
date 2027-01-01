@@ -19,6 +19,7 @@ import logging
 import subprocess
 from pathlib import Path
 import shutil
+import tempfile
 import time
 import functools
 import shlex
@@ -197,6 +198,7 @@ class Condor:
         self.spool_dir = self.local_dir / "spool"
         self.passwords_dir = self.local_dir / "passwords.d"
         self.tokens_dir = self.local_dir / "tokens.d"
+        self.fs_auth_dir = self.local_dir / "fs_auth"
 
         self.config_file = self.local_dir / "condor_config"
         self.master_stderr_file = self.local_dir / "condor_master.stderr"
@@ -205,6 +207,15 @@ class Condor:
             config = {}
         self.config = {k: v if v is not None else "" for k, v in config.items()}
         self.master_env = dict(master_env or {})
+        # sudo does not pass this process's environment on, so daemons (and
+        # anything they start: file transfer plugins, credmons, job hooks)
+        # would lose the PYTHONPATH that points at the Python bindings
+        # under test.
+        if self.use_sudo and "PYTHONPATH" in os.environ:
+            self.master_env.setdefault("PYTHONPATH", os.environ["PYTHONPATH"])
+        # A short DAEMON_SOCKET_DIR made for this pool in sudo mode; see
+        # _setup_local_dirs().
+        self.daemon_socket_dir = None
         self.raw_config = raw_config or ""
 
         self.clean_local_dir_before = clean_local_dir_before
@@ -269,7 +280,20 @@ class Condor:
             attempts = 20
             for attempt in range(attempts):
                 try:
-                    shutil.rmtree(self.local_dir)
+                    if self.use_sudo:
+                        # Much of the tree belongs to root or the condor
+                        # user, so this process cannot remove it.
+                        rm = cmd.run_command(
+                            ["sudo", "rm", "-rf", "--", self.local_dir.as_posix()],
+                            echo=False,
+                            suppress=True,
+                        )
+                        if rm.returncode != 0:
+                            raise OSError(
+                                "Failed to remove {}: {}".format(self.local_dir, rm.stderr)
+                            )
+                    else:
+                        shutil.rmtree(self.local_dir)
                     break
                 except OSError:
                     if attempt == attempts - 1:
@@ -316,6 +340,38 @@ class Condor:
                         )
                     except PermissionError:
                         pass
+
+        if self.use_sudo:
+            # Where FS authentication is done in this pool; see
+            # _write_config().  Like /tmp, anyone may create an entry in it
+            # but only remove their own.
+            self.fs_auth_dir.mkdir(exist_ok=True)
+            self.fs_auth_dir.chmod(0o1777)
+
+            # A DaemonCore daemon that the master starts without a shared
+            # port endpoint (one not in DC_DAEMON_LIST, e.g. a test daemon)
+            # makes its own under DAEMON_SOCKET_DIR, which defaults to
+            # $(LOCK)/daemon_sock.  Test directories are usually too long
+            # for a unix socket path; a daemon not running as root then
+            # quietly does without shared port, but one running as root
+            # EXCEPTs.  So give the pool a short socket directory.
+            self.daemon_socket_dir = Path(tempfile.mkdtemp(prefix="orn_sock_", dir="/tmp"))
+            self.daemon_socket_dir.chmod(0o755)
+            cmd.run_command(
+                ["sudo", "chown", f"{self.condor_user}:{self.condor_user}", self.daemon_socket_dir.as_posix()],
+                echo=False,
+                suppress=True,
+            )
+
+    def _remove_daemon_socket_dir(self):
+        if self.daemon_socket_dir is None:
+            return
+        cmd.run_command(
+            ["sudo", "rm", "-rf", "--", self.daemon_socket_dir.as_posix()],
+            echo=False,
+            suppress=True,
+        )
+        self.daemon_socket_dir = None
 
     def _write_config(self):
         # TODO: how to ensure that this always hits the right config?
@@ -364,6 +420,27 @@ class Condor:
             username = getpass.getuser()
             fqdn     = socket.getfqdn()
             base_config["ALLOW_WRITE"] = f"{username}@{fqdn}"
+            # Without sudo, the daemons and the test run as the same user,
+            # which the base config trusts at every level.  With sudo the
+            # daemons run as root or the condor user and the test does
+            # not, so restore that trust explicitly: for the test's user
+            # (tests issue administrator and negotiator commands and
+            # advertise ads), and for the daemons' users (daemons of one
+            # test pool talk to daemons of another, and can authenticate
+            # to them only as an OS user).
+            trusted = f"{username}@* {self.condor_user}@* root@*"
+            for level in ("ADMINISTRATOR", "DAEMON", "NEGOTIATOR"):
+                base_config[f"ALLOW_{level}"] = f"$(ALLOW_{level}) {trusted}"
+            # A startd running as root gives each job a private /tmp
+            # (MOUNT_UNDER_SCRATCH), which a startd not running as root
+            # cannot do.  A job that runs an HTCondor tool against this
+            # pool (condor_vacate_job, condor_q) authenticates with FS,
+            # which passes a file in /tmp by default: the daemon cannot
+            # see one made in the job's private /tmp, and the tool fails.
+            # So do FS authentication in a directory both can see.
+            base_config["FS_LOCAL_DIR"] = self.fs_auth_dir.as_posix()
+            if self.daemon_socket_dir is not None:
+                base_config["DAEMON_SOCKET_DIR"] = self.daemon_socket_dir.as_posix()
 
         # 
         global unique_identifier
@@ -524,6 +601,7 @@ class Condor:
 
         self._condor_off()
         self._wait_for_master_to_terminate()
+        self._remove_daemon_socket_dir()
         # TODO: look for core dumps
         # self._remove_local_dir()
 
@@ -770,7 +848,7 @@ class Condor:
                 # already exited, or "?" if unknown -- neither is a real pid.
                 continue
             try:
-                os.kill(int(fields[2]), signal.SIGKILL)
+                self.kill(int(fields[2]), signal.SIGKILL)
             except ProcessLookupError:
                 # Already gone between the listing and the kill.
                 pass
@@ -801,6 +879,43 @@ class Condor:
         """
         with self.use_config():
             return cmd.run_command(*args, **kwargs)
+
+    def kill(self, pid: int, sig: int = signal.SIGKILL):
+        """
+        Send a signal to a process belonging to this pool (a daemon, a
+        shadow, a starter).  When the pool was started with sudo those
+        processes are not this process's to signal, so use sudo for it.
+        """
+        if not self.use_sudo:
+            os.kill(pid, sig)
+            return
+
+        result = cmd.run_command(
+            ["sudo", "kill", "-s", str(int(sig)), "--", str(pid)], echo=False
+        )
+        if result.returncode != 0:
+            raise ProcessLookupError(
+                "Failed to send signal {} to pid {}: {}".format(
+                    int(sig), pid, result.stderr
+                )
+            )
+
+    def run_privileged_command(self, args, **kwargs) -> subprocess.CompletedProcess:
+        """
+        Like :meth:`run_command`, but for a command that must run as the
+        user the daemons run as: one that reads a file only they may
+        read, such as a pool signing key.  When the pool was started with
+        sudo, the command is run with sudo; otherwise the daemons run as
+        this process's user and this is just :meth:`run_command`.
+        """
+        if not self.use_sudo:
+            return self.run_command(args, **kwargs)
+
+        # sudo resets PATH and drops the environment, so resolve the
+        # program here and pass CONDOR_CONFIG explicitly.
+        program = shutil.which(args[0]) or args[0]
+        sudo_args = ["sudo", f"CONDOR_CONFIG={self.config_file.as_posix()}", program]
+        return cmd.run_command(sudo_args + [str(a) for a in args[1:]], **kwargs)
 
     @property
     def master_log(self) -> daemons.DaemonLog:

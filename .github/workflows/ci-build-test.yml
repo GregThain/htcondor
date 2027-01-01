@@ -317,6 +317,12 @@ jobs:
       - name: Build Ubuntu
         run: |
           sudo useradd -m condor
+          # OS accounts that tests name: a schedd or starter running as
+          # root requires a job's owner or slot user to be a real account.
+          # alice, bob, carol: submitters in the OCU and job-removal tests;
+          # superuser, daguser: more users of the job-removal test;
+          # glump, sorcy, kittie, jrandom: slot users in the test_cif tests.
+          for u in alice bob carol superuser daguser glump sorcy kittie jrandom; do sudo useradd -m "$u"; done
           sudo apt-get update
           sudo apt-get install uuid-dev libcurl4-openssl-dev lvm2 e2fsprogs cryptsetup openssh-server openssh-client
           sudo pip3 install -r src/condor_tests/requirements.txt
@@ -338,9 +344,14 @@ jobs:
         # Tests run under sudo (HTCONDOR_TEST_USE_SUDO=1) leave root-owned
         # files (e.g. condor lock/run state) under __build/src/condor_tests;
         # actions/upload-artifact runs as the unprivileged runner user and
-        # fails to zip those up otherwise.
+        # fails to zip those up otherwise.  Ownership alone is not enough:
+        # some tests chmod files to 0000 on purpose (e.g.
+        # test_dagman_check_q_and_exit does this to its nodes.log), so also
+        # give the owner read access (and search on directories).
         if: always()
-        run: sudo chown -R "$(id -un):$(id -gn)" __build
+        run: |
+          sudo chown -R "$(id -un):$(id -gn)" __build
+          sudo chmod -R u+rwX __build
 
       - name: Upload All on Failure
         if: failure()

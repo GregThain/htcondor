@@ -196,7 +196,7 @@ def reconnect_job(noshared_condor, path_to_sleep, test_dir):
     # Kill the shadow (NOT the starter): the schedd spawns a fresh shadow that
     # reconnects to the still-running starter, which is a brand-new private-to-
     # private connection the broker must stream.
-    os.kill(shadow_pid, signal.SIGKILL)
+    condor.kill(shadow_pid, signal.SIGKILL)
 
     streamed_after_reconnect = wait_for_new_streaming_session(condor, before)
     completed = handle.wait(

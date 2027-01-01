@@ -56,7 +56,7 @@ def crashed_starter_scratch_dir(default_condor, running_local_job):
     starter_pid = int(scratch_dir.name[len("dir_"):])
 
     logger.info(f"SIGKILLing local starter pid {starter_pid}, scratch dir {scratch_dir}")
-    os.kill(starter_pid, signal.SIGKILL)
+    default_condor.kill(starter_pid, signal.SIGKILL)
 
     return scratch_dir, starter_pid
 

@@ -129,7 +129,7 @@ def completed_job(condor, test_dir, path_to_sleep):
     # The shadow will detect the broken socket, attempt to reconnect,
     # and the startd will report the starter is gone (CA_FAILURE),
     # triggering reconnectFailed() with starter_known_dead=true.
-    os.kill(starter_pid, signal.SIGKILL)
+    condor.kill(starter_pid, signal.SIGKILL)
 
     # The job should be requeued and eventually re-run to completion.
     # Allowance: JobLeaseDuration (40s) for the shadow to give up, plus

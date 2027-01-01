@@ -28,7 +28,9 @@ def condor(test_dir):
 
 @action
 def bespoke_token(condor):
-    rv = condor.run_command(
+    # Signing a token reads the pool signing key, which only the daemons'
+    # user may read.
+    rv = condor.run_privileged_command(
         ["condor_token_create", "-identity", "vulture@foo"],
         timeout=8,
     )

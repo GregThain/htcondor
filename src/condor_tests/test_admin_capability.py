@@ -4,6 +4,7 @@ import os
 import logging
 import platform
 import time
+from pathlib import Path
 import htcondor2 as htcondor
 
 from ornithology import (
@@ -32,10 +33,26 @@ def condor(test_dir):
 
 @action
 def token(condor):
-    rv = condor.run_command(
-        ["condor_token_create", "-identity", "joe@here", "-token", "joe"]
+    # Signing a token reads the pool signing key, which only the daemons'
+    # user may read.
+    rv = condor.run_privileged_command(
+        ["condor_token_create", "-identity", "joe@here"]
     )
     assert rv.returncode == 0
+
+    # The tools below run as the user running the test, so the token goes
+    # in that user's token directory: condor_token_create's own -token
+    # option would put it in the directory of the user that signed it.
+    cp = condor.run_command(["condor_config_val", "SEC_TOKEN_DIRECTORY"])
+    if cp.returncode == 0 and cp.stdout.strip():
+        token_dir = Path(cp.stdout.strip())
+    else:
+        # Not set: the tools use this default.
+        token_dir = Path.home() / ".condor" / "tokens.d"
+    token_dir.mkdir(parents=True, exist_ok=True)
+    token_file = token_dir / "joe"
+    token_file.write_text(rv.stdout.strip() + "\n")
+    token_file.chmod(0o600)
     return True
 
 class TestAdminCapability:

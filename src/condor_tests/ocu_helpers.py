@@ -7,6 +7,7 @@
 # identity as the job's Owner/User, which is all the OCU code looks at.
 # The jobs themselves all run as the test's OS user.
 
+import getpass
 import logging
 import os
 import re
@@ -56,6 +57,11 @@ def base_config(preemption):
 		"UID_DOMAIN": DOMAIN,
 		# The pseudo-users must be allowed to submit
 		"ALLOW_WRITE": "$(ALLOW_WRITE) *@$(UID_DOMAIN)",
+		# Creating an OCU requires a queue or OCU super user.  The user
+		# running the test is a queue super user only when the schedd
+		# runs as that user, which is not the case when the daemons are
+		# started as root (HTCONDOR_TEST_USE_SUDO=1).
+		"OCU_SUPER_USERS": getpass.getuser(),
 		"NUM_CPUS": "4",
 		"MEMORY": "4096",
 		"DISK": "4096000",
@@ -93,9 +99,16 @@ class User:
 		self.condor = condor
 		self.test_dir = test_dir
 		self.name = name
+		# When the schedd runs as root it writes this user's job event
+		# logs as the OS account of the same name, which must then be
+		# able to create files in the test directory.
+		if condor.use_sudo:
+			test_dir.chmod(0o1777)
 		self.token_dir = test_dir / f"tokens_{name}"
 		self.token_dir.mkdir(parents=True, exist_ok=True)
-		rv = condor.run_command(["condor_token_create", "-identity", user_name(name)])
+		# Signing a token reads the pool signing key, which only the
+		# daemons' user may read.
+		rv = condor.run_privileged_command(["condor_token_create", "-identity", user_name(name)])
 		assert rv.returncode == 0, f"token create for {name} failed: {rv.stderr}"
 		token_file = self.token_dir / name
 		token_file.write_text(rv.stdout.strip() + "\n")
