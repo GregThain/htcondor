@@ -198,6 +198,7 @@ class Condor:
         self.spool_dir = self.local_dir / "spool"
         self.passwords_dir = self.local_dir / "passwords.d"
         self.tokens_dir = self.local_dir / "tokens.d"
+        self.fs_auth_dir = self.local_dir / "fs_auth"
 
         self.config_file = self.local_dir / "condor_config"
         self.master_stderr_file = self.local_dir / "condor_master.stderr"
@@ -328,6 +329,12 @@ class Condor:
                         pass
 
         if self.use_sudo:
+            # Where FS authentication is done in this pool; see
+            # _write_config().  Like /tmp, anyone may create an entry in it
+            # but only remove their own.
+            self.fs_auth_dir.mkdir(exist_ok=True)
+            self.fs_auth_dir.chmod(0o1777)
+
             # A DaemonCore daemon that the master starts without a shared
             # port endpoint (one not in DC_DAEMON_LIST, e.g. a test daemon)
             # makes its own under DAEMON_SOCKET_DIR, which defaults to
@@ -411,6 +418,14 @@ class Condor:
             trusted = f"{username}@* {self.condor_user}@* root@*"
             for level in ("ADMINISTRATOR", "DAEMON", "NEGOTIATOR"):
                 base_config[f"ALLOW_{level}"] = f"$(ALLOW_{level}) {trusted}"
+            # A startd running as root gives each job a private /tmp
+            # (MOUNT_UNDER_SCRATCH), which a startd not running as root
+            # cannot do.  A job that runs an HTCondor tool against this
+            # pool (condor_vacate_job, condor_q) authenticates with FS,
+            # which passes a file in /tmp by default: the daemon cannot
+            # see one made in the job's private /tmp, and the tool fails.
+            # So do FS authentication in a directory both can see.
+            base_config["FS_LOCAL_DIR"] = self.fs_auth_dir.as_posix()
             if self.daemon_socket_dir is not None:
                 base_config["DAEMON_SOCKET_DIR"] = self.daemon_socket_dir.as_posix()
 
